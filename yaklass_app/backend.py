@@ -6,6 +6,7 @@ import glob
 import json
 import os
 import queue
+import re
 import shutil
 import sys
 import threading
@@ -50,22 +51,65 @@ def friendly_error(e: BaseException) -> str:
     return t.strip().splitlines()[0][:300] if t.strip() else e.__class__.__name__
 
 
-def install_chromium(log: Callable[[str], None]) -> bool:
-    """Скачивает Chromium для Playwright (~150 МБ) штатным установщиком из пакета playwright."""
+# строки штатного установщика playwright (вывод не в терминал): начало компонента, шаг загрузки (каждые 10%), конец
+_DL_START = re.compile(r"^Downloading (?P<name>.+?)(?: \(playwright [^)]*\))? from ")
+_DL_STEP = re.compile(r"^\|.*\|\s*(?P<pct>\d+)% of (?P<mib>[\d.]+) MiB")
+_DL_DONE = re.compile(r"^(?P<name>.+?)(?: \(playwright [^)]*\))? downloaded to ")
+CHROMIUM_STALL_TIMEOUT = 15 * 60      # столько секунд без единой строки от установщика — он завис
+
+
+def install_chromium(log: Callable[[str], None], on_progress: Callable[[str, str, int, int], None] | None = None,
+                     stall_timeout: float = CHROMIUM_STALL_TIMEOUT) -> bool:
+    """Скачивает Chromium для Playwright (~350 МБ: браузер, FFmpeg, Headless Shell) штатным установщиком из пакета playwright.
+    on_progress(этап, компонент, проценты, размер в МБ), этап: "download" | "done"."""
     import subprocess
 
     from playwright._impl._driver import compute_driver_executable, get_driver_env
     ensure_browsers_path()
     exe, cli = compute_driver_executable()
     proc = subprocess.Popen([exe, cli, "install", "chromium"], env=get_driver_env(), stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True)
-    last = ""
-    for line in proc.stdout or []:
-        line = line.strip()
-        if line and line != last and not set(line) <= set("|■ 0123456789%.ofMiB"):   # без шума полосы загрузки
-            log(line)
-            last = line
-    return proc.wait() == 0
+                            stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+    stalled = threading.Event()
+
+    def kill():
+        stalled.set()
+        proc.kill()                      # процесс загрузки, потеряв родителя, завершается сам
+
+    def watchdog() -> threading.Timer:
+        timer = threading.Timer(stall_timeout, kill)
+        timer.daemon = True
+        timer.start()
+        return timer
+
+    def report(stage: str, name: str, pct: int, mb: int):
+        if on_progress:
+            on_progress(stage, name, pct, mb)
+
+    last, part = "", ""
+    timer = watchdog()
+    try:
+        for line in proc.stdout or []:
+            timer.cancel()
+            timer = watchdog()
+            line = line.strip()
+            if m := _DL_STEP.match(line):
+                report("download", part, int(m["pct"]), round(float(m["mib"]) * 1.048576))
+                continue                 # шаги загрузки показывает полоса, в журнал их не пишем
+            if m := _DL_START.match(line):
+                part = m["name"]
+                report("download", part, 0, 0)
+            elif m := _DL_DONE.match(line):
+                report("done", m["name"], 100, 0)
+            if line and line != last:
+                log(line)
+                last = line
+        code = proc.wait()
+    finally:
+        timer.cancel()
+    if stalled.is_set():
+        raise BackendError(f"Установка не продвигалась {max(1, round(stall_timeout / 60))} мин и остановлена. "
+                           "Проверьте интернет и запустите её ещё раз — скачанные части не загружаются заново.")
+    return code == 0
 
 
 def playwright_cache_dir() -> Path:

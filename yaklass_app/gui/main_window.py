@@ -266,7 +266,7 @@ class MainWindow(QMainWindow):
         box.setIcon(QMessageBox.Information)
         box.setWindowTitle("Нужен Chromium")
         box.setText("Выбран встроенный Chromium Playwright, но он не установлен.")
-        box.setInformativeText("Для выполнения работ его нужно скачать (около 150 МБ). Установить сейчас?")
+        box.setInformativeText("Для выполнения работ его нужно скачать (около 350 МБ). Установить сейчас?")
         install = box.addButton("Установить", QMessageBox.AcceptRole)
         box.addButton("Позже", QMessageBox.RejectRole)
         box.exec()
@@ -293,7 +293,11 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, "Не удалось установить Chromium",
                                     f"{err or 'Подробности — в журнале.'}\n\nМожно выбрать установленный браузер "
                                     "(Chrome, Edge) в Настройки → Браузер.")
-        self.run_async(lambda: install_chromium(lambda m: self.bridge.event.emit("log", {"text": m})), done)
+        emit = self.bridge.event.emit
+        self.run_async(lambda: install_chromium(
+            lambda m: emit("log", {"text": m}),
+            lambda stage, name, percent, mb: emit("chromium_progress", {"stage": stage, "name": name,
+                                                                        "percent": percent, "mb": mb})), done)
 
     def do_install_update(self) -> None:
         if self.agent.state != "idle":
@@ -392,6 +396,8 @@ class MainWindow(QMainWindow):
             self.log.add(f"Доступна новая версия {p['version']} (у вас {p['current']})")
         elif name == "update_progress":
             self.home.set_update_progress(p["done"], p["total"], p.get("background", False))
+        elif name == "chromium_progress":
+            self.home.set_chromium_progress(p["stage"], p["name"], p["percent"], p["mb"])
         elif name == "update_ready":
             self.home.set_update_ready(p["version"])
         elif name == "update_status":

@@ -138,6 +138,31 @@ def test_start_is_blocked_until_chromium_is_installed(ui, monkeypatch):
     assert not ui.backend.runs and ui.agent.state == "idle"
 
 
+def test_chromium_banner_shows_stage_and_percent_then_hides(ui, monkeypatch):
+    from yaklass_app.gui import main_window as mw
+    w, p, release, seen = ui.win, ui.win.home, [False], []
+    def install(log, on_progress):
+        on_progress("download", "FFmpeg", 40, 2)
+        while not release[0]:
+            time.sleep(0.02)
+        return True
+    monkeypatch.setattr(mw, "install_chromium", install)
+    monkeypatch.setattr(mw.QMessageBox, "information", staticmethod(lambda *a, **k: seen.append(a[1])))
+    w.do_install_chromium()
+    try:
+        assert pump(ui.app, lambda: "FFmpeg — 40% из 2 МБ" in p.chrome_text.text())
+        assert (p.chrome_bar.maximum(), p.chrome_bar.value()) == (100, 40) and not p.chrome_card.isHidden()
+        p.set_chromium_progress("download", "FFmpeg", 100, 2)
+        assert p.chrome_bar.maximum() == 0 and "Распаковываю" in p.chrome_text.text()
+        p.set_chromium_progress("done", "FFmpeg", 100, 0)
+        assert "Скачано: FFmpeg" in p.chrome_text.text()
+    finally:
+        release[0] = True
+    assert pump(ui.app, lambda: seen) and p.chrome_card.isHidden()
+    p.show_chromium_install()                                            # повторный запуск — без старого текста
+    assert p.chrome_bar.maximum() == 0 and "350 МБ" in p.chrome_text.text()
+
+
 def test_own_api_fields_visible_only_in_own_mode(ui):
     p = ui.win.settings
     p.mode_server.setChecked(True)

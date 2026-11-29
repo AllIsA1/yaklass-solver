@@ -173,7 +173,7 @@ def _step_run_browser(io, cfg: Config, checks) -> None:
              (("chrome", "Google Chrome", ("google-chrome", "google-chrome-stable", "chrome")),
               ("msedge", "Microsoft Edge", ("microsoft-edge", "msedge")))
              if any(shutil.which(n) for n in names)]
-    options = ["Встроенный Chromium Playwright (скачивается один раз, ~150 МБ)"] + \
+    options = ["Встроенный Chromium Playwright (скачивается один раз, ~350 МБ)"] + \
               [f"Установленный {label}" for _, label in found]
     cur = next((i for i, (ch, _) in enumerate(found, 1) if ch == cfg.run.get("channel")), 0)
     pick = io.choose("\n4. Браузер для режима `run` (в нём скрипт заполняет задания):", options,

@@ -188,9 +188,9 @@ class HomePage(Page):
 
         # --- установка Chromium (плашка видна только во время загрузки)
         self.chrome_card = Card("Установка Chromium", icon="download", name="banner")
-        self.chrome_text = label("Скачиваю встроенный Chromium (~150 МБ). Это займёт несколько минут.", "muted")
+        self.chrome_text = label("", "muted")
         self.chrome_bar = QProgressBar()
-        self.chrome_bar.setRange(0, 0)                  # без процентов: установщик их не сообщает
+        self.chrome_bar.setTextVisible(False)           # этап и проценты — в тексте выше
         self.chrome_card.body.addWidget(self.chrome_text)
         self.chrome_card.body.addWidget(self.chrome_bar)
         self.chrome_card.hide()
@@ -300,10 +300,26 @@ class HomePage(Page):
     def hide_update(self):
         self.upd.hide()
 
-    def show_chromium_install(self, text: str = ""):
-        if text:
-            self.chrome_text.setText(text)
+    def show_chromium_install(self):
+        self.chrome_text.setText("Скачиваю встроенный Chromium: браузер и два дополнения, всего около 350 МБ. "
+                                 "Это займёт несколько минут.")
+        self.chrome_bar.setRange(0, 0)                  # пока нет процентов
         self.chrome_card.show()
+
+    def set_chromium_progress(self, stage: str, name: str, percent: int, mb: int):
+        """Какая часть сейчас скачивается: проценты считаются отдельно для каждой."""
+        if stage == "done":
+            text, percent = f"Скачано: {name}. Продолжаю установку…", -1
+        elif percent >= 100:
+            text, percent = f"Распаковываю: {name}…", -1
+        elif mb:
+            text = f"Скачиваю: {name} — {percent}% из {mb} МБ."
+        else:
+            text, percent = f"Скачиваю: {name}…", -1
+        self.chrome_text.setText(text)
+        self.chrome_bar.setRange(0, 0 if percent < 0 else 100)
+        if percent >= 0:
+            self.chrome_bar.setValue(percent)
 
     def hide_chromium_install(self):
         self.chrome_card.hide()
