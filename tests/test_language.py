@@ -29,6 +29,14 @@ def test_english_prompt_has_grammar_rules_and_reasoning_not_math_hint():
     assert "по английскому" not in m and "reasoning" not in m and "только число/слово" in m
 
 
+def test_decimal_comma_rule_only_for_russian_text_answers():
+    m = build_prompt(RU)                       # русское задание с текстовым полем — правило нужно
+    assert "запятую" in m and "4,3" in m
+    opts = task("2+2=[[f|rb]]", [Field("f|rb", "radio", [Option("1", "четыре")])])
+    assert "4,3" not in build_prompt(opts)     # только варианты ответа — свободного поля нет
+    assert "4,3" not in build_prompt(EN)       # английское задание — правило не для него
+
+
 def test_reasoning_key_is_ignored_by_parser():
     t = task("Write the form: [[f|ta]] (go) home. She is a student of English at school and likes it.")
     a = parse_answer(t, '{"reasoning": "present simple, 3rd person", "answers": {"f|ta": "goes"}, "confidence": 0.9}')

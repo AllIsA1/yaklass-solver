@@ -427,7 +427,7 @@ class PlaywrightBackend(Backend):
                     pass
         self._call(job)
 
-    def run_work(self, work_id, mode, solve_fn, pace, control, log, on_progress, style=None) -> RunResult:
+    def run_work(self, work_id, mode, solve_fn, pace, control, log, on_progress, style=None, attempt_no=None) -> RunResult:
         def job():
             self._close_lingering()
             s = self.store.load()
@@ -463,7 +463,7 @@ class PlaywrightBackend(Backend):
                 wait_page_ready(page)
                 res = execute(page, base, solve_fn, tasks_table(self.dir), log, submit=(mode == "auto"), pace=pace,
                               control=control, on_progress=on_progress, screenshot_dir=self.dir / "runs",
-                              style=style, max_points=max_points, time_limit_s=time_limit_s)
+                              style=style, max_points=max_points, time_limit_s=time_limit_s, attempt_no=attempt_no)
                 if s.browser_mode == "profile":
                     self._snapshot(ctx)
                 keep = not res.completed and not res.fatal and not (res.stopped and mode == "auto")

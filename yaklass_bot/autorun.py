@@ -94,9 +94,14 @@ class RunResult:
         return out
 
 
-def attempt_id(url: str) -> str:
+def attempt_id(url: str, html: str = "") -> str:
     q = parse_qs(urlparse(url).query)
-    return (q.get("testResultId") or q.get("twId") or ["unknown"])[0]
+    found = q.get("testResultId") or q.get("twId")
+    if found:
+        return found[0]
+    m = re.search(r"""(?:name=["']testResultId["'][^>]*value=["'](\d+)["']"""
+                  r"""|value=["'](\d+)["'][^>]*name=["']testResultId["'])""", html or "")
+    return m.group(1) or m.group(2) if m else "unknown"
 
 
 def _pw_error():
@@ -468,7 +473,7 @@ def _work_loop(page, solve_fn: SolveFn, table, log: Log, outcomes: list[Outcome]
                submit: bool = True, pace: Pace | None = None, control: RunControl | None = None,
                on_progress: Callable[[int, int, str], None] | None = None, style: RunStyle | None = None,
                max_points: float | None = None, time_limit_s: float | None = None,
-               result: "RunResult | None" = None) -> list[Outcome]:
+               result: "RunResult | None" = None, attempt_no: int | None = None) -> list[Outcome]:
     """Добавляет результаты в `outcomes` по мере выполнения (чтобы при остановке они не терялись)."""
     pace = pace or Pace()
     _wait_task_page(page)
@@ -479,14 +484,16 @@ def _work_loop(page, solve_fn: SolveFn, table, log: Log, outcomes: list[Outcome]
     first = parse_exercise(html0)
     if result is not None and not result.title:
         result.title = parse_work_title(html0)
-    attempt = attempt_id(page.url)
-    if attempt == "unknown":
-        attempt = attempt_id(first.form_action)      # адрес мог не содержать id попытки — он есть в action формы
+    aid = attempt_id(page.url, html0)
+    if aid == "unknown":
+        aid = attempt_id(first.form_action, html0)   # адрес мог не содержать id попытки — он есть в action формы или на странице
     nav = parse_nav(page.content())
     hrefs = {n.position: n.href for n in nav if n.href}
     positions = sorted(n.position for n in nav) or [first.position]
     total = len(positions)
-    log(f"\nПопытка {attempt}: заданий {total}; прохожу с первого по последнее")
+    parts = ([f"№{attempt_no}"] if attempt_no else []) + ([f"«{result.title}»"] if result is not None and result.title else [])
+    label = (" " + " ".join(parts)) if parts else ""
+    log(f"\nПопытка{label}: заданий {total}; прохожу с первого по последнее (id {aid})")
     stealth = None
     if style is not None and style.stealth and submit:
         left = first.time_left_s if first.time_left_s is not None else time_limit_s
@@ -501,7 +508,7 @@ def _work_loop(page, solve_fn: SolveFn, table, log: Log, outcomes: list[Outcome]
     for idx, pos in enumerate(positions):
         if control:
             control.checkpoint()
-        key = f"{attempt}:{pos}"
+        key = f"{aid}:{pos}"
         prev = table.get(key)
         if resume and prev and prev["status"] in SENT:
             outcomes.append(Outcome(pos, "", "skipped_done", "уже отправлено в этой попытке (--resume)"))
@@ -539,24 +546,27 @@ def execute(page, base_url: str, solve_fn: SolveFn, table, log: Log, *, resume: 
             finish_anyway: bool = False, submit: bool = True, pace: Pace | None = None,
             control: RunControl | None = None, on_progress: Callable[[int, int, str], None] | None = None,
             screenshot_dir: Path | None = None, style: RunStyle | None = None,
-            max_points: float | None = None, time_limit_s: float | None = None) -> RunResult:
+            max_points: float | None = None, time_limit_s: float | None = None,
+            attempt_no: int | None = None) -> RunResult:
     """Проход по работе с первого задания до последнего и (при полном успехе) завершение.
     Страница `page` уже должна быть на первом/текущем задании."""
     res = RunResult()
     with Presence(page):
         return _execute(page, base_url, solve_fn, table, log, res, resume=resume, finish_anyway=finish_anyway,
                         submit=submit, pace=pace, control=control, on_progress=on_progress,
-                        screenshot_dir=screenshot_dir, style=style, max_points=max_points, time_limit_s=time_limit_s)
+                        screenshot_dir=screenshot_dir, style=style, max_points=max_points, time_limit_s=time_limit_s,
+                        attempt_no=attempt_no)
 
 
 def _execute(page, base_url: str, solve_fn: SolveFn, table, log: Log, res: RunResult, *, resume: bool,
              finish_anyway: bool, submit: bool, pace: Pace | None, control: RunControl | None,
              on_progress, screenshot_dir: Path | None, style: RunStyle | None,
-             max_points: float | None, time_limit_s: float | None) -> RunResult:
+             max_points: float | None, time_limit_s: float | None,
+             attempt_no: int | None = None) -> RunResult:
     try:
         _work_loop(page, solve_fn, table, log, res.outcomes, resume=resume, submit=submit, pace=pace,
                    control=control, on_progress=on_progress, style=style, max_points=max_points,
-                   time_limit_s=time_limit_s, result=res)
+                   time_limit_s=time_limit_s, result=res, attempt_no=attempt_no)
         if res.stealth is not None and submit and not any(o.status == "timeout" for o in res.outcomes):
             rest = res.stealth.review_s()
             if rest >= 5:

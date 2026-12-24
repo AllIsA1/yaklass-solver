@@ -417,10 +417,12 @@ class Agent:
         started = time.time()
         base_entry = {"work_id": work_id, "title": self.work_title(work_id), "mode": mode,
                       "style": style.kind, "style_label": style.label() if mode == "auto" else "без отправки"}
+        # номер попытки по истории запусков этой работы (ЯКласс его не показывает)
+        attempt_no = sum(1 for h in self.history.items() if h.get("work_id") == work_id) + 1
 
         try:
             res = self.backend.run_work(work_id, mode, lambda task, lg: solver.solve(task, lg), pace, control,
-                                        self.log, on_progress, style=style)
+                                        self.log, on_progress, style=style, attempt_no=attempt_no)
             summary = {STATUS_NAMES.get(k, k): v for k, v in res.summary().items()}
             title = res.title or self.work_title(work_id)
             payload = {"work_id": work_id, "mode": mode, "title": title, "completed": res.completed, "summary": summary,

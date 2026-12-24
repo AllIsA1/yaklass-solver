@@ -413,5 +413,13 @@ class MainWindow(QMainWindow):
         self.refresh_link_state(f"Запусков работ сегодня: {info['used_today']} из {info['quota_per_day']}")
 
     def closeEvent(self, e) -> None:
-        self.agent.shutdown()
+        # Гасим агента в фоне: shutdown ждёт потоки и браузер; на прямом вызове
+        # окно висело бы, пока всё не закончится (а если что-то заторопит — и вовсе не закрылось бы).
+        threading.Thread(target=self._shutdown_agent, daemon=True).start()
         super().closeEvent(e)
+
+    def _shutdown_agent(self) -> None:
+        try:
+            self.agent.shutdown()
+        except Exception:  # noqa: BLE001 — окно уже закрывается, процесс завершится сам
+            pass
