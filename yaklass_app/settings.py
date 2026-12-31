@@ -1,10 +1,9 @@
-"""Настройки приложения. Секреты (токен агента, ключ своего API) хранятся отдельно от обычных настроек:
+"""Настройки приложения. Секреты (ключи API) хранятся отдельно от обычных настроек:
 в системном хранилище (keyring), а если его нет — в файле с правами 600."""
 from __future__ import annotations
 
 import json
 import os
-import platform
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
@@ -31,17 +30,14 @@ def default_channel() -> str:
 
 @dataclass
 class AppSettings:
-    server_url: str = ""                      # https://домен сервера (без пути)
-    device_name: str = field(default_factory=lambda: platform.node()[:40] or "pc")
-    # решатель: server — общий API сервера (с лимитами), own — ваш API, вызывается прямо с этого ПК
-    solver_mode: str = "server"
+    # решатель: ваш OpenAI-совместимый API, вызывается прямо с этого ПК
     own_api: dict = field(default_factory=lambda: {
         "base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini", "vision": True, "json_mode": False,
         "temperature": 0.0,
         # аудирование: transcribe | native | off; адрес STT пусто — как base_url (и ключ тот же)
         "audio_mode": "transcribe", "stt_base_url": "", "stt_model": "whisper-1"})
     searxng_url: str = ""
-    search_mode: str = "always"               # always | model | off (только для own)
+    search_mode: str = "always"               # always | model | off
     pace: dict = field(default_factory=lambda: Pace().to_dict())
     # браузер: profile — собственный профиль приложения (один раз войти в ЯКласс), cookies — куки вашего браузера
     browser_mode: str = "profile"
@@ -49,7 +45,6 @@ class AppSettings:
     channel: str = field(default_factory=default_channel)   # "" = Chromium Playwright, chrome / msedge = установленный
     browser_path: str = ""                    # свой исполняемый файл Chrome/Chromium/Edge (необязательно)
     show_browser: bool = True
-    remote_start_allowed: bool = True         # разрешить запуск работ командой из Telegram
     auto_poll: bool = False                   # сам проверять новые работы (открывает окно браузера на несколько секунд)
     poll_minutes: int = 60
     theme: str = "dark"                       # dark | light
@@ -65,13 +60,9 @@ class AppSettings:
     def validate(self) -> list[str]:
         """Список проблем (пустой = всё в порядке)."""
         errs = []
-        if self.solver_mode not in ("server", "own"):
-            errs.append("Неизвестный режим решателя")
-        if self.server_url and not self.server_url.startswith(("https://", "http://")):
-            errs.append("Адрес сервера должен начинаться с https://")
         if self.own_api.get("audio_mode", "transcribe") not in MODES:
             errs.append("Неизвестный режим аудирования")
-        if self.solver_mode == "own" and not self.own_api.get("base_url"):
+        if not self.own_api.get("base_url"):
             errs.append("Укажите адрес своего API")
         if not 5 <= self.poll_minutes <= 1440:
             errs.append("Период проверки — от 5 до 1440 минут (частые автоматические заходы на сайт могут привести к блокировке IP)")
@@ -191,14 +182,6 @@ class Store:
         os.replace(tmp, self.path)
 
     # секреты
-    @property
-    def token(self) -> str:
-        return self.secrets.get("agent-token")
-
-    @token.setter
-    def token(self, v: str) -> None:
-        self.secrets.set("agent-token", v)
-
     @property
     def own_api_key(self) -> str:
         return self.secrets.get("own-api-key")

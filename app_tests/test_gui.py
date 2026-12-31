@@ -16,7 +16,7 @@ from yaklass_app.gui.pages import RunDialog  # noqa: E402
 from yaklass_app.gui.widgets import Bridge  # noqa: E402
 from yaklass_app.settings import AppSettings, Store  # noqa: E402
 
-from .conftest import FakeBackend, RealServer  # noqa: E402
+from .conftest import FakeBackend  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -42,7 +42,7 @@ def pump(app, cond, timeout=8.0):
 @pytest.fixture
 def ui(qapp, tmp_path):
     store = Store(tmp_path / "cfg", use_keyring=False)
-    store.save(AppSettings(server_url="http://127.0.0.1:1"))
+    store.save(AppSettings())
     bridge = Bridge()
     backend = FakeBackend()
     agent = Agent(store, backend, emit=lambda n, p: bridge.event.emit(n, p), directory=tmp_path / "d")
@@ -61,15 +61,17 @@ def test_navigation_between_pages(ui):
         assert ui.win.stack.currentIndex() == i
 
 
-def test_unlinked_state_shows_link_form(ui):
+def test_api_key_status_shows_on_home(ui):
     h = ui.win.home
-    assert not h.link_row.isHidden() and h.btn_unlink.isHidden()
-    assert "Не привязано" in h.tg_status.text()
+    assert "Ключ не задан" in h.tg_status.text()
+    store = ui.store
+    store.own_api_key = "sk-x"
+    ui.win.refresh_link_state()
+    assert "Свой API" in h.tg_status.text()
 
 
 def test_settings_roundtrip_through_widgets(ui):
     p = ui.win.settings
-    p.mode_own.setChecked(True)
     p.api_url.setText("https://api.deepseek.com/v1")
     p.api_model.setText("deepseek-chat")
     p.api_key.setText("sk-secret")
@@ -79,12 +81,13 @@ def test_settings_roundtrip_through_widgets(ui):
     p.theme.setCurrentIndex(p.theme.findData("light"))
     p.btn_save.click()
     s = ui.store.load()
-    assert s.server_url == "http://127.0.0.1:1"                          # адрес сервера в настройках не трогается
-    assert s.solver_mode == "own" and s.own_api["model"] == "deepseek-chat" and s.own_api["vision"] is False
+    assert s.own_api["base_url"] == "https://api.deepseek.com/v1" and s.own_api["model"] == "deepseek-chat"
+    assert s.own_api["vision"] is False
     assert s.pace_obj().between_tasks == (4.0, 9.0) and s.theme == "light"
     assert ui.store.own_api_key == "sk-secret" and "sk-secret" not in (ui.store.path.read_text())
     assert p.api_key.text() == "" and "сохранён" in p.api_key.placeholderText()     # ключ не остаётся в поле
     assert "Сохранено" in p.err.text()
+
 
 
 def test_settings_have_no_server_address_and_no_chromium_button(ui):
@@ -163,12 +166,9 @@ def test_chromium_banner_shows_stage_and_percent_then_hides(ui, monkeypatch):
     assert p.chrome_bar.maximum() == 0 and "350 МБ" in p.chrome_text.text()
 
 
-def test_own_api_fields_visible_only_in_own_mode(ui):
+def test_own_api_fields_visible(ui):
     p = ui.win.settings
-    p.mode_server.setChecked(True)
-    assert p.own.isHidden()
-    p.mode_own.setChecked(True)
-    assert not p.own.isHidden()
+    assert not p.own.isHidden()          # свой API — единственный режим
 
 
 def test_start_requires_confirmation(ui, monkeypatch):
@@ -182,7 +182,7 @@ def test_start_requires_confirmation(ui, monkeypatch):
     ui.win.works._run("111", "Тема")
     ui.win.works._dry("111")                                            # заполнение без отправки — без подтверждения
     assert got == [("111", "auto", "normal"), ("111", "dry", "normal")]
-    assert len(warned) == 2 and "не привязано" in warned[0]             # приложение не привязано -> понятное предупреждение
+    assert len(warned) == 2 and "ключ API" in warned[0]                 # нет API-ключа -> понятное предупреждение
     assert not ui.backend.runs
 
 
@@ -193,7 +193,7 @@ def test_home_cards_are_not_squeezed_in_a_short_window(qapp):
     qapp.setStyleSheet(stylesheet("dark"))
     p = HomePage()
     p.show_update("0.1.2", "0.1.1", "## What's Changed\n* **Режимы**\n\n**Full Changelog**: https://x", "u", True)
-    p.set_linked(True, "evan", True)
+    p.set_api_status(True, "@evan")
     p.resize(760, 380)
     p.show()
     qapp.processEvents()
@@ -262,37 +262,33 @@ def test_events_update_widgets(ui):
     assert "вторая" in ui.win.log.view.toPlainText()
 
 
-def test_link_through_gui_with_real_server(qapp, tmp_path):
-    srv = RealServer()
-    try:
-        store = Store(tmp_path / "cfg", use_keyring=False)
-        store.save(AppSettings(server_url=srv.url))
-        bridge = Bridge()
-        agent = Agent(store, FakeBackend(), emit=lambda n, p: bridge.event.emit(n, p), directory=tmp_path / "d")
-        win = MainWindow(agent, store, bridge)
-        win.show()
-        agent.start()
-        win.home.code.setText(srv.new_code(5, "carol").lower())          # регистр не важен
-        win.home.btn_link.click()
-        assert pump(qapp, lambda: store.token.startswith("yks_")), "токен не получен"
-        assert pump(qapp, lambda: agent.connected)
-        assert pump(qapp, lambda: "carol" in win.home.tg_status.text() and "Подключено" in win.home.tg_status.text())
-        assert win.home.link_row.isHidden() and not win.home.btn_unlink.isHidden()
-        assert pump(qapp, lambda: "из 100" in win.home.tg_info.text())   # квота подтянулась с сервера
-        win.home.btn_unlink.click()
-        assert pump(qapp, lambda: store.token == "" and not win.home.link_row.isHidden())
-        agent.shutdown()
-    finally:
-        srv.stop()
+def test_api_key_saved_from_settings(qapp, tmp_path):
+    store = Store(tmp_path / "cfg", use_keyring=False)
+    store.save(AppSettings())
+    bridge = Bridge()
+    agent = Agent(store, FakeBackend(), emit=lambda n, p: bridge.event.emit(n, p), directory=tmp_path / "d")
+    win = MainWindow(agent, store, bridge)
+    win.show()
+    p = win.settings
+    p.api_url.setText("https://api.example.com/v1")
+    p.api_model.setText("gpt-4o-mini")
+    p.api_key.setText("sk-secret")
+    p.btn_save.click()
+    s = store.load()
+    assert s.own_api["base_url"] == "https://api.example.com/v1" and s.own_api["model"] == "gpt-4o-mini"
+    assert store.own_api_key == "sk-secret" and "sk-secret" not in store.path.read_text()
+    agent.shutdown()
 
 
-def test_wrong_link_code_shows_error(ui, monkeypatch):
-    shown = []
-    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: shown.append(a[2])))
-    ui.win.home.code.setText("AAAA-BBBB")
-    ui.win.home.btn_link.click()
-    assert pump(ui.app, lambda: shown), "ошибка не показана"
-    assert "недоступен" in shown[0] and ui.win.home.btn_link.isEnabled()
+def test_settings_survive_reload(ui):
+    p = ui.win.settings
+    p.api_url.setText("https://api.deepseek.com/v1")
+    p.api_model.setText("deepseek-chat")
+    p.api_key.setText("sk-secret")
+    p.btn_save.click()
+    ui.win.load_settings()
+    assert p.api_url.text() == "https://api.deepseek.com/v1" and p.api_model.text() == "deepseek-chat"
+    assert p.api_key.text() == "" and "сохранён" in p.api_key.placeholderText()
 
 
 @pytest.mark.parametrize("theme", ["dark", "light"])
@@ -341,44 +337,33 @@ def test_pace_values_survive_save_and_reload(ui):
     assert p.p_field[0].text() == "0.3" and p.p_field[1].text() == "1.25"
 
 
-# ---------- сохранение настроек не рвёт соединение ----------
+# ---------- сохранение настроек ----------
 
-def test_saving_settings_never_reconnects_or_changes_server_address(ui):
-    calls = []
-    ui.agent.reconnect = lambda: calls.append(1)
+def test_saving_settings_keeps_api_key(ui):
     p = ui.win.settings
     p.theme.setCurrentIndex(p.theme.findData("light"))
     p.p_between[0].setText("2")
+    p.api_key.setText("sk-secret")
     p.btn_save.click()
-    assert calls == []                                                   # тема/паузы — соединение не трогаем
     s = ui.store.load()
-    s.server_url = "https://linked.example.com"                          # адрес сохранила привязка (форма настроек устарела)
-    ui.store.save(s)
+    assert s.pace_obj().between_tasks == (2.0, 3.0) and ui.store.own_api_key == "sk-secret"
+    p.api_url.setText("https://api.deepseek.com/v1")
     p.btn_save.click()
-    assert calls == [] and ui.store.load().server_url == "https://linked.example.com"   # сохранение не затирает адрес
+    assert ui.store.load().own_api["base_url"] == "https://api.deepseek.com/v1"   # повторное сохранение не стирает ключ
 
 
-def test_real_connection_survives_settings_save(qapp, tmp_path):
-    srv = RealServer()
-    try:
-        store = Store(tmp_path / "cfg", use_keyring=False)
-        store.save(AppSettings(server_url=srv.url))
-        bridge = Bridge()
-        agent = Agent(store, FakeBackend(), emit=lambda n, p: bridge.event.emit(n, p), directory=tmp_path / "d")
-        win = MainWindow(agent, store, bridge)
-        win.show()
-        agent.link(srv.new_code())
-        agent.start()
-        assert pump(qapp, lambda: agent.connected and srv.events_of("hello"))
-        hello_before = len(srv.events_of("hello"))
-        win.settings.p_field[0].setText("0.4")
-        win.settings.btn_save.click()
-        pump(qapp, lambda: False, timeout=2.5)                           # время на возможное переподключение
-        assert agent.connected and srv.hub.online(1)
-        assert len(srv.events_of("hello")) == hello_before == 1         # «hello» не повторялся: бот не получит второго сообщения
-        agent.shutdown()
-    finally:
-        srv.stop()
+def test_key_not_lost_on_settings_save(qapp, tmp_path):
+    store = Store(tmp_path / "cfg", use_keyring=False)
+    store.save(AppSettings())
+    store.own_api_key = "sk-old"
+    bridge = Bridge()
+    agent = Agent(store, FakeBackend(), emit=lambda n, p: bridge.event.emit(n, p), directory=tmp_path / "d")
+    win = MainWindow(agent, store, bridge)
+    win.show()
+    win.settings.p_between[0].setText("0.4")
+    win.settings.btn_save.click()
+    assert store.own_api_key == "sk-old" and store.load().pace_obj().between_tasks == (0.4, 3.0)
+    agent.shutdown()
 
 
 def test_home_login_widget_states_and_mode_label(ui):

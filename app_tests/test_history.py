@@ -9,7 +9,15 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from yaklass_app.history import History, MAX, fmt_duration, fmt_points  # noqa: E402
 
-from .conftest import link_and_start, wait_for  # noqa: E402
+from .conftest import wait_for  # noqa: E402
+
+
+def fake_solver(monkeypatch):
+    from yaklass_app import solvers
+    from yaklass_bot.solver.base import Answer
+    monkeypatch.setattr(solvers, "pipeline_solve",
+                        lambda cfg, provider, task, log=None, audio=None: Answer({"f1|dd": "a"}, 0.5))
+
 
 
 def test_history_file_roundtrip_order_limit_and_corruption(tmp_path):
@@ -35,8 +43,8 @@ def test_formatting_helpers():
     assert fmt_duration(432) == "7 мин 12 с" and fmt_duration(45) == "45 с" and fmt_duration(None) == ""
 
 
-def test_agent_records_finished_work(setup):
-    link_and_start(setup)
+def test_agent_records_finished_work(setup, monkeypatch):
+    fake_solver(monkeypatch)
     setup.agent.refresh_works()
     orig = setup.backend.run_work
 
@@ -53,8 +61,8 @@ def test_agent_records_finished_work(setup):
     assert any(n == "history" for n, _ in setup.events)
 
 
-def test_agent_records_dry_run_and_errors(setup):
-    link_and_start(setup)
+def test_agent_records_dry_run_and_errors(setup, monkeypatch):
+    fake_solver(monkeypatch)
     setup.agent.start_work("111", "dry")
     assert wait_for(lambda: setup.agent.history.items(), 10)
     assert setup.agent.history.items()[0]["style_label"] == "без отправки"

@@ -1,6 +1,6 @@
 [project]
 name = "yaklass-bot"
-version = "2.2.2"
+version = "3.0.0"
 description = "Помощник для проверочных работ ЯКласс: уведомления, парсинг, решение через LLM"
 requires-python = ">=3.11"
 authors = [{ name = "AllIsA1" }, { name = "Claude (Anthropic)", email = "noreply@anthropic.com" }]
@@ -14,14 +14,11 @@ dependencies = [
 
 [project.optional-dependencies]
 browser = ["playwright"]      # режим run: заполнение форм в браузере
-gui = ["PySide6-Essentials", "websocket-client", "keyring", "playwright"]
-server = ["fastapi", "uvicorn[standard]", "telethon>=1.36", "pydantic>=2"]
+gui = ["PySide6-Essentials", "keyring", "playwright"]
 dev = ["pytest", "httpx"]
 
 [project.scripts]
 yaklass-bot = "yaklass_bot.cli:main"
-yaklass-server = "yaklass_server.main:run"
-yaklassctl = "yaklass_server.cli:main"
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -31,11 +28,11 @@ build-backend = "setuptools.build_meta"
 yaklass-app = "yaklass_app.__main__:main"
 
 [tool.setuptools]
-packages = ["yaklass_bot", "yaklass_bot.solver", "yaklass_server", "yaklass_app", "yaklass_app.gui"]
+packages = ["yaklass_bot", "yaklass_bot.solver", "yaklass_app", "yaklass_app.gui"]
 
 [tool.setuptools.package-data]
 yaklass_bot = ["config.example.toml"]
 yaklass_app = ["assets/*"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "server_tests", "app_tests"]
+testpaths = ["tests", "app_tests"]

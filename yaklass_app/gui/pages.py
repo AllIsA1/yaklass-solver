@@ -155,8 +155,6 @@ def _btn(text: str, kind: str = "", icon: str = "", role: str = "") -> QPushButt
 
 # ============================================================ Главная
 class HomePage(Page):
-    link_requested = Signal(str)
-    unlink_requested = Signal()
     login_requested = Signal()
     pause_requested = Signal()
     resume_requested = Signal()
@@ -195,32 +193,14 @@ class HomePage(Page):
         self.chrome_card.body.addWidget(self.chrome_bar)
         self.chrome_card.hide()
 
-        # --- Telegram
-        self.tg = Card("Telegram", icon="telegram")
-        self.tg_status = Pill("Не привязано", "warn")
+        # --- Модель (свой API-ключ)
+        self.tg = Card("Модель", icon="spark")
+        self.tg_status = Pill("Ключ не задан", "warn")
         self.tg.head.addWidget(self.tg_status)
-        self.tg_info = label("", "hint")
-        self.steps = label("Откройте бота и отправьте <b>/link</b> — он пришлёт код подключения. "
-                           "Скопируйте его целиком и вставьте ниже.", "muted")
-        self.code = QLineEdit()
-        self.code.setObjectName("codeInput")
-        self.code.setPlaceholderText("Код подключения из бота")
-        self.code.setMaxLength(300)
-        self.code.returnPressed.connect(self._link)
-        self.btn_link = _btn("Привязать", "primary")
-        self.btn_link.clicked.connect(self._link)
-        self.btn_unlink = _btn("Отвязать", "danger")
-        self.btn_unlink.clicked.connect(self.unlink_requested.emit)
-        self.link_row = QWidget()
-        self.link_row.setLayout(row(self.code, self.btn_link, fill=self.code))
-        self.tg_hint = label("Приложение работает на вашем компьютере; бот только отдаёт команды и присылает "
-                             "уведомления.", "hint")
-        self.tg.body.addWidget(self.steps)
-        self.tg.body.addWidget(self.link_row)
+        self.tg_info = label("Запросы к модели идут с этого компьютера по вашему API-ключу "
+                             "(Настройки → Свой API).", "hint")
         self.tg.body.addWidget(self.tg_info)
-        self.tg.body.addWidget(self.tg_hint)
         self.tg.body.addStretch(1)
-        self.tg.body.addLayout(row(self.btn_unlink, None))
 
         # --- ЯКласс
         self.yk = Card("ЯКласс", icon="school")
@@ -267,14 +247,8 @@ class HomePage(Page):
         self.content.addLayout(pair)
         self.content.addWidget(self.run)
         self.content.addStretch(1)
-        self.set_linked(False)
+        self.set_api_status(False)
         self.set_run_state("idle")
-
-    def _link(self):
-        c = self.code.text().strip()
-        if c:
-            self.btn_link.setEnabled(False)
-            self.link_requested.emit(c)
 
     def show_update(self, version: str, current: str, notes: str, url: str, can_install: bool = False,
                     ready: bool = False, prefetch: bool = False):
@@ -343,19 +317,11 @@ class HomePage(Page):
         self.upd_text.setText(f"Версия {version} скачана и проверена. Установка займёт несколько секунд, "
                               "приложение перезапустится.")
 
-    def set_linked(self, linked: bool, username: str = "", connected: bool = False, note: str = ""):
-        self.btn_link.setEnabled(True)
-        self.steps.setVisible(not linked)
-        self.link_row.setVisible(not linked)
-        self.btn_unlink.setVisible(linked)
-        if not linked:
-            self.tg_status.set("Не привязано", "warn")
-        else:
-            who = f"@{username}" if username else "аккаунт Telegram"
-            self.tg_status.set(("Подключено · " if connected else "Нет связи · ") + who,
-                               "ok" if connected else "bad")
-        self.tg_info.setText(note)
-        self.tg_info.setVisible(bool(note))
+    def set_api_status(self, has_key: bool, note: str = ""):
+        self.tg_status.set("Свой API" if has_key else "Ключ не задан", "ok" if has_key else "warn")
+        if note:
+            self.tg_info.setText(note)
+        self.tg_info.setVisible(True)
 
     def set_login_mode(self, cookies: bool, browser: str = ""):
         """Профиль приложения: кнопка открывает окно входа. Куки браузера: вход берётся из браузера, кнопка проверяет."""
@@ -590,28 +556,12 @@ class SettingsPage(Page):
         col = self.content
         col.setSpacing(10)
         W = 320
-        # --- сервер
-        self.device = QLineEdit()
-        col.addWidget(section("Подключение"))
-        col.addWidget(_group(
-            SettingRow("Имя этого компьютера", self.device, "Показывается в списке привязанных приложений.",
-                       control_width=W)))
         # --- решатель
-        col.addSpacing(10)
         col.addWidget(section("Решатель ответов"))
         solver = Card()
-        self.mode_server = OptionCard("Сервер", "Общий API; у сервера есть суточный лимит запусков", "spark")
-        self.mode_own = OptionCard("Свой API", "Запросы идут прямо с этого компьютера, ключ хранится только здесь",
-                                   "bolt")
-        self.mode_server.toggled.connect(self._toggle_own)
-        modes = QHBoxLayout()
-        modes.setSpacing(10)
-        modes.addWidget(self.mode_server)
-        modes.addWidget(self.mode_own)
-        solver.body.addLayout(modes)
         self.own = QWidget()
         ol = QVBoxLayout(self.own)
-        ol.setContentsMargins(0, 8, 0, 0)
+        ol.setContentsMargins(0, 0, 0, 0)
         ol.setSpacing(12)
         self.api_url = QLineEdit()
         self.api_model = QLineEdit()
@@ -718,7 +668,6 @@ class SettingsPage(Page):
         # --- приложение
         col.addSpacing(10)
         col.addWidget(section("Приложение"))
-        self.remote = Toggle()
         self.auto_poll = Toggle()
         self.poll = _num(5, 1440, 60, 0)
         self.check_updates = Toggle()
@@ -733,11 +682,9 @@ class SettingsPage(Page):
         upd = QWidget()
         upd.setLayout(row(self.btn_check_updates, self.update_msg, fill=self.update_msg))
         col.addWidget(_group(
-            SettingRow("Запуск работ из Telegram", self.remote, "Разрешить боту запускать работы на этом компьютере."),
             SettingRow("Автоматический поиск новых работ", self.auto_poll,
-                       "Приложение само будет искать новые работы и сообщать о них в Telegram; на несколько секунд "
-                       "открывается окно браузера. Без этого список обновляется кнопкой «Обновить» и по команде "
-                       "из Telegram."),
+                       "Приложение само будет искать новые работы; на несколько секунд открывается окно браузера. "
+                       "Без этого список обновляется кнопкой «Обновить»."),
             SettingRow("Период поиска", self.poll, "Проверять работы раз в … минут"),
             SettingRow("Тема", self.theme, control_width=180),
             SettingRow("Звук по завершении работы", self.sound, "Короткий сигнал, когда бот завершил работу на сайте."),
@@ -751,9 +698,6 @@ class SettingsPage(Page):
         self.btn_save.clicked.connect(self._save)
         self.add_footer(row(self.err, self.btn_save, fill=self.err))
         self._base = AppSettings()
-
-    def _toggle_own(self):
-        self.own.setVisible(self.mode_own.isChecked())
 
     def _toggle_audio(self):
         for r in self.stt_rows:
@@ -775,8 +719,6 @@ class SettingsPage(Page):
 
     def load(self, s: AppSettings, has_key: bool, has_stt_key: bool = False):
         self._base = s
-        self.device.setText(s.device_name)
-        (self.mode_own if s.solver_mode == "own" else self.mode_server).setChecked(True)
         a = s.own_api
         self.api_url.setText(a.get("base_url", ""))
         self.api_model.setText(a.get("model", ""))
@@ -802,21 +744,17 @@ class SettingsPage(Page):
         self._set_combo(self.channel, s.channel)
         self.browser_path.setText(s.browser_path)
         self.show_browser.setChecked(s.show_browser)
-        self.remote.setChecked(s.remote_start_allowed)
         self.auto_poll.setChecked(s.auto_poll)
         self.poll.setValue(s.poll_minutes)
         self._set_combo(self.theme, s.theme)
         self.sound.setChecked(s.sound_on_finish)
         self.check_updates.setChecked(s.check_updates)
         self.auto_download.setChecked(s.auto_download_updates)
-        self._toggle_own()
         self._toggle_cookie()
         self.err.setText("")
 
     def collect(self) -> AppSettings:
         s = AppSettings(**{k: getattr(self._base, k) for k in AppSettings.__dataclass_fields__})
-        s.device_name = self.device.text().strip() or s.device_name
-        s.solver_mode = "own" if self.mode_own.isChecked() else "server"
         s.own_api = {**s.own_api, "base_url": self.api_url.text().strip(), "model": self.api_model.text().strip(),
                      "vision": self.api_vision.isChecked(), "json_mode": self.api_json.isChecked(),
                      "audio_mode": self.audio_mode.currentData(), "stt_base_url": self.stt_url.text().strip().rstrip("/"),
@@ -832,7 +770,6 @@ class SettingsPage(Page):
         s.channel = self.channel.currentData()
         s.browser_path = self.browser_path.text().strip()
         s.show_browser = self.show_browser.isChecked()
-        s.remote_start_allowed = self.remote.isChecked()
         s.auto_poll = self.auto_poll.isChecked()
         s.poll_minutes = self.poll.value()
         s.theme = self.theme.currentData()
@@ -1017,14 +954,10 @@ class ModelTestPage(Page):
 
     def set_available(self, own: bool) -> None:
         self.available = own
-        if own:
-            self.intro_text.setText(
-                f"{self.n_items} заданий по {self.n_subjects} предметам ЯКласса — по 3 на предмет, от простого к сложному. "
-                "Модель решает их так же, как задания на сайте; ответы сверяются с правильными. Запросы идут к вашему "
-                "API напрямую (тратят ваш баланс), обычно это занимает несколько минут.")
-        else:
-            self.intro_text.setText("Тест доступен только в режиме «Свой API»: выберите его в Настройки → Решатель. "
-                                    "В серверном режиме модель выбирает администратор сервера.")
+        self.intro_text.setText(
+            f"{self.n_items} заданий по {self.n_subjects} предметам ЯКласса — по 3 на предмет, от простого к сложному. "
+            "Модель решает их так же, как задания на сайте; ответы сверяются с правильными. Запросы идут к вашему "
+            "API напрямую (тратят ваш баланс), обычно это занимает несколько минут.")
         self.btn_start.setEnabled(own and not getattr(self, "running", False))
 
     def set_running(self, running: bool, total: int = 0) -> None:

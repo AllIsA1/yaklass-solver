@@ -228,7 +228,7 @@ def test_download_rejects_non_audio_and_oversize(monkeypatch):
 def test_app_never_sends_key_to_foreign_host(stt_url, stt_key, want):
     from yaklass_app.settings import AppSettings
     from yaklass_app.solvers import LocalSolver
-    s = AppSettings(solver_mode="own")
+    s = AppSettings()
     s.own_api = {**s.own_api, "stt_base_url": stt_url}
     assert LocalSolver(s, "sk-main", stt_key).audio.conf.api_key == want
 
@@ -432,11 +432,7 @@ def test_chat_mode_with_whisper_model_left_over_is_explained():
 
 def test_chat_mode_accepted_by_configs(tmp_path):
     from yaklass_app.settings import AppSettings
-    from yaklass_server.settings import Settings
     s = AppSettings()
     s.own_api["audio_mode"] = "chat"
     assert not any("аудирован" in e for e in (s.validate() or []))
     assert AudioConf.from_dict({"mode": "chat", "model": "gemini-flash"}, {"base_url": "https://a/v1"}).mode == "chat"
-    Settings(audio_mode="chat").validate()
-    with pytest.raises(ValueError, match="AUDIO_MODE"):
-        Settings(audio_mode="whisper").validate()

@@ -22,17 +22,14 @@
 
   <main>
     <section id="tab-home">
-      <div id="link-box" class="card">
-        <h2>Привязка к Telegram</h2>
-        <p class="muted">Отправьте боту <b>/link</b> и вставьте код подключения целиком.</p>
-        <div class="row"><input id="code" placeholder="Код подключения из бота" autocomplete="off" spellcheck="false">
-          <button id="btn-link" class="primary">Привязать</button></div>
-        <p id="link-err" class="err" hidden></p>
-      </div>
-      <div id="linked-box" class="card" hidden>
-        <h2>Telegram <span id="who" class="muted"></span></h2>
-        <p class="muted" id="conn-note"></p>
-        <button id="btn-unlink" class="danger">Отвязать</button>
+      <div class="card">
+        <h2>API-ключ модели</h2>
+        <p class="muted">OpenAI-совместимый API вызывается прямо из этого браузера.</p>
+        <div class="row"><input id="api-base" placeholder="Base URL (https://api.openai.com/v1)" autocomplete="off" spellcheck="false"></div>
+        <div class="row"><input id="api-key" type="password" placeholder="API-ключ" autocomplete="off" spellcheck="false"></div>
+        <div class="row"><input id="api-model" placeholder="Модель (gpt-4o-mini)" autocomplete="off" spellcheck="false">
+          <button id="btn-save" class="primary">Сохранить</button></div>
+        <p id="api-err" class="err" hidden></p>
       </div>
       <div class="card">
         <h2>Выполнение</h2>

@@ -1,4 +1,4 @@
-import { originPattern, parseConnectionCode } from "../src/connect.js";
+import { loadConfig } from "../src/connect.js";
 
 const $ = (id) => document.getElementById(id);
 const call = (api, args = {}) => chrome.runtime.sendMessage({ api, ...args });
@@ -15,15 +15,12 @@ document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click
 
 function pill() {
   const p = $("conn");
-  if (!S.linked) { p.textContent = "Не привязано"; p.className = "pill warn"; }
-  else if (S.connected) { p.textContent = "Подключено" + (S.username ? ` · @${S.username}` : ""); p.className = "pill ok"; }
-  else { p.textContent = "Нет связи"; p.className = "pill bad"; }
+  if (!S.linked) { p.textContent = "Нет API-ключа"; p.className = "pill warn"; }
+  else { p.textContent = `API: ${S.apiModel || "—"}`; p.className = "pill ok"; }
 }
 
 function renderHome() {
-  $("link-box").hidden = S.linked; $("linked-box").hidden = !S.linked;
-  $("who").textContent = S.username ? `@${S.username}` : "";
-  $("conn-note").textContent = S.note || (S.connected ? "Подключено к серверу. Бот управляет расширением командами." : "");
+  $("api-base").value = S.apiBase || ""; $("api-key").value = ""; $("api-model").value = S.apiModel || "";
   const r = S.run;
   $("run-text").textContent = r ? `${r.state === "paused" ? "Пауза" : "Выполняется"}: «${r.title || r.workId}»` + (r.progress ? ` — ${r.progress.note}` : "")
     : "Выберите работу на вкладке «Работы» или запустите её командой из Telegram.";
@@ -93,24 +90,15 @@ function render() {
 
 async function load() { S = await call("getState"); render(); }
 
-$("btn-link").addEventListener("click", async () => {
-  const text = $("code").value, err = $("link-err");
+$("btn-save").addEventListener("click", async () => {
+  const err = $("api-err");
   err.hidden = true;
-  let pattern = "";
-  try { const p = parseConnectionCode(text); if (p.url) pattern = originPattern(p.url); }
-  catch (e) { err.textContent = e.message; err.hidden = false; return; }
-  if (pattern) {                                                    // разрешение на обращение к серверу из кода (жест пользователя — этот клик)
-    const granted = await chrome.permissions.request({ origins: [pattern] }).catch(() => false);
-    if (!granted) { err.textContent = "Без разрешения на доступ к серверу привязка невозможна."; err.hidden = false; return; }
-  }
-  $("btn-link").disabled = true;
-  const r = await call("link", { text });
-  $("btn-link").disabled = false;
-  if (!r.ok) { err.textContent = r.error || "Не удалось привязать"; err.hidden = false; return; }
-  $("code").value = ""; load();
+  $("btn-save").disabled = true;
+  const r = await call("saveApi", { apiBase: $("api-base").value, apiKey: $("api-key").value, apiModel: $("api-model").value });
+  $("btn-save").disabled = false;
+  if (!r.ok) { err.textContent = r.error || "Не удалось сохранить"; err.hidden = false; return; }
+  load();
 });
-$("code").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btn-link").click(); });
-$("btn-unlink").addEventListener("click", async () => { await call("unlink"); load(); });
 $("btn-pause").addEventListener("click", () => call("pause"));
 $("btn-resume").addEventListener("click", () => call("resume"));
 $("btn-stop").addEventListener("click", () => call("stop"));

@@ -1,4 +1,4 @@
-"""Перезапуск приложения: привязка (токен), ключ своего API и настройки должны сохраняться."""
+"""Перезапуск приложения: ключ своего API и настройки должны сохраняться."""
 import json
 import os
 
@@ -47,42 +47,42 @@ def test_token_survives_restart_when_keyring_misbehaves(tmp_path, monkeypatch, m
     """Реальная ошибка: SecretService при записи отказал (токен ушёл в файл), а при чтении отвечал «пусто»
     без ошибки — файл не читался, и после перезапуска приложение было «не привязано»."""
     MemKeyring(mode).install(monkeypatch)
-    Store(tmp_path).token = "yks_secret"                              # первый запуск: привязка
-    assert Store(tmp_path).token == "yks_secret"                      # второй запуск (новый объект, как после перезапуска)
-    Store(tmp_path).own_api_key = "sk-key"
-    assert Store(tmp_path).own_api_key == "sk-key"
+    Store(tmp_path).own_api_key = "sk_secret"                         # первый запуск: ключ
+    assert Store(tmp_path).own_api_key == "sk_secret"                 # второй запуск (новый объект, как после перезапуска)
+    Store(tmp_path).own_stt_key = "sk-audio"
+    assert Store(tmp_path).own_stt_key == "sk-audio"
 
 
 def test_working_keyring_is_used_and_file_stays_clean(tmp_path, monkeypatch):
     kr = MemKeyring("ok").install(monkeypatch)
-    Store(tmp_path).token = "yks_a"
-    assert Store(tmp_path).token == "yks_a" and kr.data[("yaklass-solver", "agent-token")] == "yks_a"
-    assert not (tmp_path / "secrets.json").exists() or "agent-token" not in json.loads((tmp_path / "secrets.json").read_text())
+    Store(tmp_path).own_api_key = "sk_a"
+    assert Store(tmp_path).own_api_key == "sk_a" and kr.data[("yaklass-solver", "own-api-key")] == "sk_a"
+    assert not (tmp_path / "secrets.json").exists() or "own-api-key" not in json.loads((tmp_path / "secrets.json").read_text())
 
 
 def test_clearing_removes_value_from_both_places(tmp_path, monkeypatch):
     kr = MemKeyring("ok").install(monkeypatch)
-    (tmp_path / "secrets.json").write_text(json.dumps({"agent-token": "stale"}))          # остаток от прошлого сбоя
-    kr.data[("yaklass-solver", "agent-token")] = "fresh"
+    (tmp_path / "secrets.json").write_text(json.dumps({"own-api-key": "stale"}))          # остаток от прошлого сбоя
+    kr.data[("yaklass-solver", "own-api-key")] = "fresh"
     st = Store(tmp_path)
-    assert st.token == "fresh"                                         # связка ключей важнее файла
-    st.token = ""
-    assert Store(tmp_path).token == "" and "agent-token" not in json.loads((tmp_path / "secrets.json").read_text())
+    assert st.own_api_key == "fresh"                                   # связка ключей важнее файла
+    st.own_api_key = ""
+    assert Store(tmp_path).own_api_key == "" and "own-api-key" not in json.loads((tmp_path / "secrets.json").read_text())
 
 
 def test_value_moves_from_file_to_keyring_when_it_starts_working(tmp_path, monkeypatch):
-    (tmp_path / "secrets.json").write_text(json.dumps({"agent-token": "old"}))
+    (tmp_path / "secrets.json").write_text(json.dumps({"own-api-key": "old"}))
     kr = MemKeyring("ok").install(monkeypatch)
     st = Store(tmp_path)
-    assert st.token == "old"                                           # прочитали из файла
-    st.token = "new"                                                   # записали — теперь в связке ключей, из файла убрано
-    assert kr.data[("yaklass-solver", "agent-token")] == "new"
-    assert "agent-token" not in json.loads((tmp_path / "secrets.json").read_text())
+    assert st.own_api_key == "old"                                     # прочитали из файла
+    st.own_api_key = "new"                                             # записали — теперь в связке ключей, из файла убрано
+    assert kr.data[("yaklass-solver", "own-api-key")] == "new"
+    assert "own-api-key" not in json.loads((tmp_path / "secrets.json").read_text())
 
 
 def test_secrets_file_stays_private(tmp_path, monkeypatch):
     MemKeyring("set_raises").install(monkeypatch)
-    Store(tmp_path).token = "yks_x"
+    Store(tmp_path).own_api_key = "sk_x"
     if os.name != "nt":
         assert oct((tmp_path / "secrets.json").stat().st_mode & 0o777) == "0o600"
 
@@ -106,23 +106,16 @@ def test_whole_app_state_restored_after_restart(tmp_path, monkeypatch):
         return MainWindow(agent, store, bridge), store, agent
 
     w1, st1, a1 = open_window()
-    s0 = st1.load()
-    s0.server_url = "https://solver.example.com"                        # как после привязки по коду подключения
-    st1.save(s0)
-    w1.settings.mode_own.setChecked(True)
     w1.settings.api_model.setText("deepseek-chat")
     w1.settings.api_key.setText("sk-own")
     w1.settings.p_between[0].setText("5")
     w1.settings.poll.setText("45")
     w1.settings.btn_save.click()
-    st1.token = "yks_linked"                                           # как после успешной привязки
     a1._stop.set(); w1.hide(); app.processEvents()
     del w1, a1, st1                                                    # «закрыли приложение»
 
     w2, st2, a2 = open_window()                                        # «открыли заново»
     s = w2.settings
-    assert st2.load().server_url == "https://solver.example.com" and s.mode_own.isChecked()
     assert s.api_model.text() == "deepseek-chat" and s.p_between[0].text() == "5" and s.poll.text() == "45"
     assert "сохранён" in s.api_key.placeholderText()                   # ключ API найден
-    assert st2.token == "yks_linked" and w2.home.link_row.isHidden() and not w2.home.btn_unlink.isHidden()
-    a2._stop.set()
+    assert st2.own_api_key == "sk-own"

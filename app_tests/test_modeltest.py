@@ -87,14 +87,19 @@ def test_stop_event_ends_early():
     assert len(rep.items) == 1 and rep.stopped
 
 
-def test_only_own_api_mode_can_run_it(tmp_path):
+def test_model_test_requires_model_and_key(tmp_path):
     from yaklass_app.agent import Agent
     from yaklass_app.settings import Store
 
     store = Store(tmp_path, use_keyring=False)
     agent = Agent(store, backend=None, directory=tmp_path)
-    s = store.load()
-    s.solver_mode = "server"
-    store.save(s)
     ok, why = agent.start_model_test()
-    assert not ok and "Свой API" in why
+    assert not ok and "ключ API" in why
+
+    s = store.load()
+    s.own_api.update(model="gpt-4o-mini")
+    store.save(s)
+    store.own_api_key = "sk-test"
+    ok, why = agent.start_model_test()
+    assert ok, why
+    agent.stop_model_test()

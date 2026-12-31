@@ -140,8 +140,6 @@ class MainWindow(QMainWindow):
         # --- сигналы
         bridge.event.connect(self.on_event)
         bridge.done.connect(lambda cb, res, err: cb(res, err))
-        self.home.link_requested.connect(self.do_link)
-        self.home.unlink_requested.connect(self.agent.unlink)
         self.home.login_requested.connect(self.do_login)
         self.home.pause_requested.connect(self.agent.pause)
         self.home.resume_requested.connect(self.agent.resume)
@@ -206,7 +204,7 @@ class MainWindow(QMainWindow):
         self.apply_theme(s.theme)
         self.settings.load(s, bool(self.store.own_api_key), bool(self.store.own_stt_key))
         self.home.set_login_mode(s.browser_mode == "cookies", s.cookie_browser)
-        self.modeltest.set_available(s.solver_mode == "own")
+        self.modeltest.set_available(True)
         self.refresh_link_state()
 
     def clear_history(self) -> None:
@@ -214,22 +212,11 @@ class MainWindow(QMainWindow):
         self.history.set_items([])
 
     def refresh_link_state(self, note: str = "") -> None:
-        linked = bool(self.store.token)
-        self.home.set_linked(linked, self.agent.username, self.agent.connected, note)
-        self.conn.set(("Подключено" if self.agent.connected else "Нет связи") if linked else "Не привязано",
-                      "ok" if self.agent.connected else ("bad" if linked else "warn"))
+        has_key = bool(self.store.own_api_key)
+        self.home.set_api_status(has_key, note)
+        self.conn.set("Готов к работе" if has_key else "Нужен API-ключ", "ok" if has_key else "warn")
 
     # ------------------------------------------------------------ действия
-    def do_link(self, code: str) -> None:
-        def done(res, err):
-            self.home.btn_link.setEnabled(True)
-            if err:
-                self.refresh_link_state(f"⚠ {err}")
-                QMessageBox.warning(self, "Не удалось привязать", str(err))
-            else:
-                self.home.code.clear()
-                self.refresh_link_state()
-        self.run_async(lambda: self.agent.link(code), done)
 
     def refresh_works(self) -> None:
         self.works.set_message("Обновляю…")
@@ -332,16 +319,11 @@ class MainWindow(QMainWindow):
 
     def on_settings_saved(self, s) -> None:
         old = self.store.load()
-        s.server_url = old.server_url          # адрес сервера задаёт только привязка (код подключения), не форма настроек
         self.store.save(s)
         self.apply_theme(s.theme)
-        self.modeltest.set_available(s.solver_mode == "own")
+        self.modeltest.set_available(True)
         if (s.channel, s.browser_path) != (old.channel, old.browser_path):
             QTimer.singleShot(0, self.offer_chromium)
-        # соединение с сервером зависит только от адреса сервера; иначе лишний разрыв (и повторные
-        # сообщения от бота) при каждом сохранении настроек
-        if old.server_url != s.server_url:
-            self.agent.reconnect()
         self.home.set_login_mode(s.browser_mode == "cookies", s.cookie_browser)
         self.log.add("Настройки сохранены")
 
@@ -349,16 +331,6 @@ class MainWindow(QMainWindow):
     def on_event(self, name: str, p: dict) -> None:
         if name == "log":
             self.log.add(p["text"])
-        elif name in ("connection", "linked", "unlinked"):
-            if name == "linked":
-                self.log.add(f"Приложение привязано к Telegram (@{p.get('username') or '?'})")
-            if name == "unlinked":
-                self.log.add(p.get("message", "Приложение отвязано"))
-            if name == "connection":
-                self.log.add(p.get("message") or ("Подключено" if p.get("connected") else "Связь потеряна"))
-                if p.get("connected"):
-                    self.run_async(self.agent.server_info, self._show_quota)
-            self.refresh_link_state(p.get("message", "") if name == "unlinked" else "")
         elif name == "state":
             self.home.set_run_state(p["state"], p.get("title") or p.get("work_id"))
         elif name == "progress":
@@ -406,11 +378,6 @@ class MainWindow(QMainWindow):
             self.home.set_login(p.get("ok"), p.get("message", ""), p.get("checking", False))
         elif name == "error":
             self.log.add(f"Ошибка: {p.get('message')}")
-
-    def _show_quota(self, info, err) -> None:
-        if err or not info:
-            return
-        self.refresh_link_state(f"Запусков работ сегодня: {info['used_today']} из {info['quota_per_day']}")
 
     def closeEvent(self, e) -> None:
         # Гасим агента в фоне: shutdown ждёт потоки и браузер; на прямом вызове

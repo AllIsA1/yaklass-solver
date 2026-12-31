@@ -1,5 +1,5 @@
 """Расширение браузера (extension/): манифест, Node-тесты и сквозной прогон в настоящем Chromium — расширение
-подключается к настоящему серверу (с подставной моделью) и проходит фейковый ЯКласс из samples/."""
+обращается к OpenAI-совместимому API (подставная модель на фейковом ЯКлассе) и проходит работы из samples/."""
 import json
 import re
 import shutil
@@ -8,6 +8,16 @@ import tempfile
 from pathlib import Path
 
 import pytest
+
+def wait_for(cond, timeout=15, step=0.1):
+    import time
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(step)
+    return False
+
 
 ROOT = Path(__file__).parent.parent
 EXT = ROOT / "extension"
@@ -45,9 +55,7 @@ def test_node_unit_tests():
 
 pw_mod = pytest.importorskip("playwright.sync_api")
 
-from app_tests.conftest import RealServer, wait_for  # noqa: E402
 from tests.test_autorun_e2e import BASE, Fake, cdn_up, sample  # noqa: E402
-from yaklass_bot.connect import make_connection_code  # noqa: E402
 
 
 class FakeSite:
@@ -80,6 +88,14 @@ class FakeSite:
                 path = self.path.split("?")[0]
                 if path == "/TestWork":
                     return route.fulfill(body=outer.works_html)
+                if path == "/v1/chat/completions":
+                    outer.calls += 1
+                    import json as _j, re as _r
+                    prompt = (_j.loads(body or "{}").get("messages") or [{}])[-1].get("content", "")
+                    names = _r.findall(r"^- \[\[(.+?)\]\]", prompt, _r.M)
+                    answer = '{"answers": {%s}, "confidence": 0.9}' % ", ".join(f'"{x}": 1' for x in names)
+                    resp = _j.dumps({"choices": [{"message": {"content": answer}}]})
+                    return route.fulfill(content_type="application/json", body=resp)
                 if outer.overview_html and path == "/TestWorkRun/Overview":
                     return route.fulfill(body=outer.overview_html)
                 if path == "/done":
@@ -93,7 +109,7 @@ class FakeSite:
                 pass
 
         self.works_html = sample("Проверочные работы")
-        self.overview_html, self.done = "", 0
+        self.overview_html, self.done, self.calls = "", 0, 0
         self.done_html = "<html><body>Работа завершена</body></html>"
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
@@ -119,7 +135,6 @@ def patched_extension(tmp: Path) -> Path:
 def browser_env(tmp_path):
     if not cdn_up():
         pytest.skip("нет доступа к CDN: скрипты сайта не загрузятся")
-    srv = RealServer(quota=100)
     fake = Fake()
     site = FakeSite(fake)
     ext = patched_extension(tmp_path)
@@ -129,71 +144,58 @@ def browser_env(tmp_path):
                 str(tmp_path / "profile"), channel="chromium", headless=True,
                 args=[f"--disable-extensions-except={ext}", f"--load-extension={ext}"])
         except Exception as e:  # noqa: BLE001
-            srv.stop()
             site.stop()
             pytest.skip(f"Chromium с расширениями недоступен: {e}")
         sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=20000)
         ext_id = sw.url.split("/")[2]
         page = ctx.new_page()
         page.goto(f"chrome-extension://{ext_id}/popup/popup.html")
-        page.evaluate("(u) => chrome.storage.local.set({config: {baseUrl: u}})", site.url)
-        yield type("E", (), dict(ctx=ctx, srv=srv, fake=fake, page=page, ext_id=ext_id, sw=sw, site=site))
+        page.evaluate("(u) => chrome.storage.local.set({config: {baseUrl: u, apiBase: u + '/v1', apiKey: 'test', apiModel: 'echo'}})", site.url)
+        yield type("E", (), dict(ctx=ctx, site=site, fake=fake, page=page, ext_id=ext_id, sw=sw))
         ctx.close()
-    srv.stop()
     site.stop()
 
 
-def link(env):
-    code = make_connection_code(env.srv.url, env.srv.new_code(1, "tester"))
-    r = env.page.evaluate("(t) => chrome.runtime.sendMessage({api: 'link', text: t})", code)
+def state(env):
+    return env.page.evaluate("() => chrome.runtime.sendMessage({api: 'getState'})")
+
+
+def start(env, work_id="100001", mode="auto", style="fast"):
+    r = env.page.evaluate("(a) => chrome.runtime.sendMessage({api: 'startWork', ...a})",
+                          {"workId": work_id, "mode": mode, "style": style})
     assert r["ok"], r
-    assert wait_for(lambda: env.srv.hub.online(1), 15)
-    assert wait_for(lambda: env.srv.events_of("hello"), 5)
 
 
-def test_extension_links_runs_a_work_and_reports(browser_env):
+def test_full_run_via_popup(browser_env):
     env = browser_env
-    link(env)
-    hello = env.srv.events_of("hello")[0]
-    assert hello["client"] == "extension" and hello["version"] == MANIFEST["version"]
-    env.srv.command(1, {"cmd": "start_work", "work_id": "100001", "mode": "auto", "style": "fast"})
-    assert wait_for(lambda: env.srv.events_of("finished"), 150), "работа не завершилась"
-    fin = env.srv.events_of("finished")[0]
-    assert fin["completed"] is True and fin["work_id"] == "100001", fin
+    start(env)
+    assert wait_for(lambda: any(h.get("work_id") == "100001" for h in state(env)["history"]), 150), "работа не завершилась"
+    h = [x for x in state(env)["history"] if x["work_id"] == "100001"][0]
+    assert h["completed"] is True, h
     assert [p for p, _ in env.fake.submits] == list(range(1, 10))                 # с первого по последнее, по разу
-    assert env.fake.completed == 1 and len(env.srv.model.prompts) == 9           # решение шло через сервер
-    assert fin["summary"].get("переписано") == 1 and fin["summary"].get("новых ответов") == 8
-    st = env.page.evaluate("() => chrome.runtime.sendMessage({api: 'getState'})")
-    assert st["linked"] and st["history"][0]["completed"] is True and st["history"][0]["work_id"] == "100001"
-    assert [e for e in env.srv.events_of("ack") if e["ok"]]
+    assert env.fake.completed == 1 and env.calls >= 9                             # решение шло через API
+    assert h["summary"].get("переписано") == 1 and h["summary"].get("новых ответов") == 8
 
 
-def test_dry_run_fills_but_never_submits_and_stealth_is_refused(browser_env):
+def test_dry_run_fills_but_never_submits(browser_env):
     env = browser_env
-    link(env)
-    env.srv.command(1, {"cmd": "start_work", "work_id": "100001", "mode": "auto", "style": "stealth", "minutes": 7, "grade": 4})
-    assert wait_for(lambda: [a for a in env.srv.events_of("ack") if not a["ok"]], 15)
-    assert "недоступен" in env.srv.events_of("ack")[0]["msg"] and env.fake.submits == []
-    env.srv.command(1, {"cmd": "start_work", "work_id": "100001", "mode": "dry", "style": "fast"})
-    assert wait_for(lambda: env.srv.events_of("finished"), 150)
-    fin = env.srv.events_of("finished")[0]
-    assert fin["completed"] is False and "без отправки" in fin["note"]
+    start(env, mode="dry")
+    assert wait_for(lambda: any(h.get("work_id") == "100001" for h in state(env)["history"]), 150)
+    h = [x for x in state(env)["history"] if x["work_id"] == "100001"][0]
+    assert h["completed"] is False and "без отправки" in h["note"]
     assert env.fake.submits == [] and env.fake.completed == 0
 
 
-def test_works_list_command_and_stop(browser_env):
+def test_works_list_and_stop(browser_env):
     env = browser_env
-    link(env)
-    env.srv.command(1, {"cmd": "list_works"})
-    assert wait_for(lambda: [e for e in env.srv.events_of("works") if not e.get("new")], 40)
-    works = [e for e in env.srv.events_of("works") if not e.get("new")][0]["works"]
-    assert works and all(w["id"].isdigit() for w in works)
-    env.srv.command(1, {"cmd": "start_work", "work_id": "100001", "mode": "auto", "style": "normal"})
-    assert wait_for(lambda: [s for s in env.srv.events_of("status") if s.get("state") == "running"], 20)
-    env.srv.command(1, {"cmd": "stop"})
-    assert wait_for(lambda: env.srv.events_of("finished"), 60)
-    fin = env.srv.events_of("finished")[0]
-    assert fin["completed"] is False and "остановлено" in fin["note"] and env.fake.completed == 0
+    works = env.page.evaluate("() => chrome.runtime.sendMessage({api: 'listWorks'})")
+    assert works["ok"] and works["works"] and all(w["id"].isdigit() for w in works["works"])
+    start(env)
+    assert wait_for(lambda: state(env)["run"] and state(env)["run"]["state"] == "running", 20)
+    env.page.evaluate("() => chrome.runtime.sendMessage({api: 'stop'})")
+    assert wait_for(lambda: any(h.get("work_id") == "100001" for h in state(env)["history"]), 60)
+    h = [x for x in state(env)["history"] if x["work_id"] == "100001"][0]
+    assert h["completed"] is False and "остановлено" in h["note"] and env.fake.completed == 0
 
 
 FINISH_PAGE = """<html><body>
@@ -213,12 +215,11 @@ def test_finish_by_button_with_confirmation_and_real_result(browser_env):
     """«Список заданий» без формы: кнопка «Завершить» открывает окно подтверждения, в нём нажимается вторая
     «Завершить» («Отмена» не трогается); после завершения читаются баллы."""
     env = browser_env
-    link(env)
     env.site.overview_html = FINISH_PAGE % "".join(ROW % (i, "?") for i in range(1, 10))
     env.site.done_html = "<html><body><h1 id='itemtitle'>Тема</h1>" + "".join(ROW % (i, "1" if i < 8 else "0") for i in range(1, 10)) + "</body></html>"
-    env.srv.command(1, {"cmd": "start_work", "work_id": "100001", "mode": "auto", "style": "fast"})
-    assert wait_for(lambda: env.srv.events_of("finished"), 150)
-    fin = env.srv.events_of("finished")[0]
+    start(env)
+    assert wait_for(lambda: any(h.get("work_id") == "100001" for h in state(env)["history"]), 150)
+    fin = [x for x in state(env)["history"] if x["work_id"] == "100001"][0]
     assert fin["completed"] is True and env.site.done == 1 and env.fake.completed == 0   # завершили кнопкой, а не формой
     assert fin["earned"] == 7 and fin["total"] == 9 and fin["percent"] == 77.8           # реальные баллы со страницы результата
 

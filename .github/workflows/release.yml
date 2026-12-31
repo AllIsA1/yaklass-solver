@@ -30,7 +30,7 @@ jobs:
           PY
       - name: Системные библиотеки Qt (offscreen)
         run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1
-      - run: pip install -e ".[server,gui,dev]"
+      - run: pip install -e ".[gui,dev]"
       - name: Тесты (без sample-страниц ЯКласса — они в репозиторий не входят)
         env: { QT_QPA_PLATFORM: offscreen }
         run: pytest -q -o faulthandler_timeout=300      # при зависании теста — дамп стеков в журнал, а не молчание

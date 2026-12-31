@@ -146,7 +146,7 @@ export class Runner {
     if (s.hasRewrite) this.env.log("  задание уже выполнено — перезаписываю ответ");
 
     let ans;
-    try { ans = await solve(cfg.serverUrl, cfg.token, task, runId, (m) => this.env.log(m)); }
+    try { ans = await solve(cfg, task, runId, (m) => this.env.log(m)); }
     catch (e) {
       if (e instanceof FatalSolveError) throw e;
       if (e instanceof AudioUnsupported) return { ...base, status: "unsupported", note: `аудирование: ${e.message}` };
